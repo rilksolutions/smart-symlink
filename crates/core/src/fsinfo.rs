@@ -26,7 +26,16 @@ const HIDDEN_FS: &[&str] = &[
 ];
 
 pub fn list_drives() -> Vec<DriveInfo> {
-    let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else {
+    // Only ever one drive query at a time (both panes ask at start-up).
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Name, file system and space only. On Windows, the SSD/HDD type and I/O counters are read by
+    // sending device requests (IOCTL_STORAGE_QUERY_PROPERTY, IOCTL_DISK_PERFORMANCE) straight to
+    // every volume, which third-party file-system drivers (e.g. WinBtrfs) don't all handle safely.
+    // Elsewhere the type comes from harmless sources (sysfs, IOKit).
+    let refresh = sysinfo::DiskRefreshKind::nothing().with_storage();
+    let refresh = if cfg!(windows) { refresh } else { refresh.with_kind() };
+    let Ok(disks) = sysinfo::Disks::new_with_refreshed_list_specifics(refresh) else {
         return Vec::new();
     };
     let mut out: Vec<DriveInfo> = Vec::new();
